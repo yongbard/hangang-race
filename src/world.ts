@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { type Course, type MapData, SEG, heightAt, pointAt, roadY } from './core.ts';
 import { Labels, Mesher, facade, hash } from './build.ts';
+import { HAZE, SUN_AZ, SUN_EL } from './fx.ts';
 import { asphalt, ground, plant, sides, street } from './street.ts';
 const C = (v: number | string) => new THREE.Color(v);
 export interface World { group: THREE.Group; sun: THREE.DirectionalLight; night: number; road(s: number): number; tick(t: number): void; floor: THREE.Object3D[]; places: { s: number; text: string }[]; sunDir: THREE.Vector3 }
@@ -21,14 +22,14 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
   const [road, pave, brick, straw, leaf, treeC, treeN, sky, hdr] = await Promise.all([two('asphalt_04'), two('pavement_06'), two('brick_pavement_04'), two('withered_grass'), two('leaves_forest_ground'), card(`tree_col_${lite ? 2048 : 4096}`, true), card('tree_nor', false), tl.loadAsync(`assets/sky-${night ? 'dusk' : 'day'}.webp`), new HDRLoader().loadAsync(`assets/sky-${night ? 'dusk' : 'day'}.hdr`), document.fonts.load("40px 'Black Han Sans'", '한강센트럴자이장기역출발도착어린이보호구역천천히0123동')]);
   const trees = { map: treeC, normalMap: treeN };
   // 하늘과 빛. 해는 늦은 오후의 서남서쪽
-  const sunAz = Math.PI * .86, hdrAz = (night ? .61035 : .6123) * Math.PI * 2 - Math.PI, rot = hdrAz - sunAz, el = night ? .3 : .21;
+  const sunAz = SUN_AZ, hdrAz = (night ? .61035 : .6123) * Math.PI * 2 - Math.PI, rot = hdrAz - sunAz, el = night ? .3 : SUN_EL;
   { const d = hdr.image.data as Uint16Array, top = THREE.DataUtils.toHalfFloat(9); for (let i = 0; i < d.length; i++) if (i % 4 < 3 && d[i] > top) d[i] = top; } // 해는 따로 비추므로 하늘 그림의 해는 눌러 둔다
   hdr.mapping = THREE.EquirectangularReflectionMapping; const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(hdr).texture; hdr.dispose(); pm.dispose();
   scene.environmentRotation.set(0, rot, 0); scene.environmentIntensity = night ? .17 : .58;
   sky.colorSpace = THREE.SRGBColorSpace; const dome = new THREE.Mesh(new THREE.SphereGeometry(3800, 48, 24, 0, Math.PI * 2, 0, Math.PI * .5625), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false, depthWrite: false, color: night ? 0x59628c : 0xffe2cc }));
   dome.rotation.y = rot; dome.renderOrder = -10; dome.name = 'sky'; group.add(dome);
-  if (!night) (dome.material as THREE.Material).onBeforeCompile = s => { s.uniforms.uSun = { value: sunDir }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vD;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvD = mat3(modelMatrix) * position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vD; uniform vec3 uSun;').replace('#include <opaque_fragment>', 'float k = max(0., dot(normalize(vD), uSun)); outgoingLight = outgoingLight * (.62 + outgoingLight * .7) + vec3(1., .62, .3) * (pow(k, 24.) * .5 + pow(k, 400.) * 2.) + vec3(1., .85, .6) * smoothstep(.99965, .9998, k) * 9.;\n#include <opaque_fragment>'); }; // 해 둘레는 화면보다 밝은 값으로 두어 번지게 한다
-  scene.fog = new THREE.FogExp2(night ? 0x171d33 : 0xc08a6c, night ? .00062 : .0006);
+  if (!night) (dome.material as THREE.Material).onBeforeCompile = s => { s.uniforms.uSun = { value: sunDir }; s.uniforms.uHz = { value: (scene.fog as THREE.FogExp2).color }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vD;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvD = mat3(modelMatrix) * position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vD; uniform vec3 uSun, uHz; ' + HAZE).replace('#include <opaque_fragment>', 'float k = max(0., dot(normalize(vD), uSun)); outgoingLight = outgoingLight * (.62 + outgoingLight * .7) + vec3(1., .62, .3) * (pow(k, 24.) * .5 + pow(k, 400.) * 2.) + vec3(1., .85, .6) * smoothstep(.99965, .9998, k) * 9.; vec3 hd = normalize(vD); outgoingLight = mix(outgoingLight, haze(hd, uHz), 1. - exp(-.06 / max(hd.y, .004)));\n#include <opaque_fragment>'); }; // 해 둘레는 화면보다 밝은 값으로 두어 번지게 한다
+  scene.fog = new THREE.FogExp2(night ? 0x171d33 : 0xc08a6c, night ? .0008 : .00105);
   const sunDir = new THREE.Vector3(Math.cos(sunAz) * Math.cos(el), Math.sin(el), Math.sin(sunAz) * Math.cos(el));
   const sun = new THREE.DirectionalLight(night ? 0x8ea6e0 : 0xff9a4e, night ? .22 : 6.5); sun.castShadow = true; group.add(sun, sun.target); if (!night) group.add(new THREE.HemisphereLight(0xd8c0c0, 0xc08a60, .45)); // 땅과 건물에서 튀어 온 빛: 그늘이 파랗고 까맣게 죽지 않게 한다
   // 땅: 동네는 보도블록, 빈 땅은 마른 풀. 경계는 풀 무늬를 따라 들쭉날쭉하게 섞는다

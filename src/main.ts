@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { type Car, DT, type Input, type MapData, type Pose, type Race, SEG, between, clock, drive, lapOf, makeCourse, newRace, order, place, pose, project, speed, stepRace } from './core.ts';
 import { type World, buildWorld, radial } from './world.ts';
 import { type CarView, PAINTS, makeCar } from './car.ts';
-import { drawMirror, drift, finish as finishPass, flame, mirror } from './fx.ts';
+import { drawAround, drawMirror, drift, finish as finishPass, flame, mirror, spray } from './fx.ts';
 import { engine, muted, setMuted, sfx, startAudio } from './sound.ts';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!, params = new URLSearchParams(location.search);
 // 화질: 0 높음 1 폰 2 낮음(반사·번짐 끔). 폰은 1 에서 시작하고, 느리면 해상도를 먼저 줄인 뒤 단계를 내린다. ?q= 로 고정
@@ -17,9 +17,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled =
 const camera = new THREE.PerspectiveCamera(62, 1, .4, 5200); let scene = new THREE.Scene();
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), rp = new RenderPass(scene, camera), bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, 1);
 composer.addPass(rp); composer.addPass(bloom); const last1 = finishPass(), post = last1.material.uniforms; composer.addPass(last1);
-const fire = flame(), sunP = new THREE.Vector3(), fwd = new THREE.Vector3(); let air: ReturnType<typeof drift> | null = null, blur = 0;
+const fire = flame(), sunP = new THREE.Vector3(), fwd = new THREE.Vector3(); let air: ReturnType<typeof drift> | null = null, wet: ReturnType<typeof spray> | null = null, blur = 0;
 const mirrorOnly = () => { const k = lite ? .3 : .5; if (world) drawMirror(renderer, scene, camera, world.road(nowS[0] ?? 0) + .02, world.floor, Math.round(renderer.domElement.width * k), Math.round(renderer.domElement.height * k)); };
 function draw() {
+  if (world) drawAround(renderer, scene, views[0].root.position, [views[0].root, smoke.pts, air!.e, wet!.e], quality < 1 && views[0].root.visible);
   mirror.uRefOn.value = quality < 2 && world ? 1 : 0; if (quality < 2) mirrorOnly();
   // 해가 화면 앞쪽에 있을 때만 햇살을 그린다
   if (world) { camera.updateMatrixWorld(); sunP.copy(world.sunDir).multiplyScalar(1000).add(camera.position).project(camera); const f = camera.getWorldDirection(fwd).dot(world.sunDir); post.uSun.value.set(sunP.x * .5 + .5, sunP.y * .5 + .5, 0); post.uRay.value = world.night || quality > 1 ? 0 : .9 * THREE.MathUtils.smoothstep(f, .3, .8); post.uNight.value = world.night; post.uBlur.value = quality > 1 ? 0 : blur; }
@@ -45,7 +46,7 @@ async function open(id: string) {
       world?.group.traverse(o => { const q = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (q) { for (const t of [q.map, q.normalMap, q.emissiveMap]) t?.dispose(); q.dispose(); } }); scene.environment?.dispose();
       scene = next; rp.scene = scene; world = w; map = m; views = cars; for (const v of cars) scene.add(v.root); 
       if (lite) for (const v of cars.slice(1)) v.root.traverse(o => { o.castShadow = false; }); // 폰: 상대 차는 바닥 그늘만
-      scene.add(smoke.pts, headlight, headlight.target); cars[0].root.add(fire.g); air?.e.geometry.dispose(); air = drift(w.night, lite ? 160 : 320); scene.add(air.e); w.floor.push(air.e, smoke.pts);
+      scene.add(smoke.pts, headlight, headlight.target); cars[0].root.add(fire.g); air?.e.geometry.dispose(); air = drift(w.night, lite ? 160 : 320); wet?.e.geometry.dispose(); wet = spray(lite ? 1300 : 2600, w.night); scene.add(air.e, wet.e); w.floor.push(air.e, wet.e, smoke.pts);
       const s = w.sun.shadow; s.camera.left = s.camera.bottom = -SH; s.camera.right = s.camera.top = SH; s.camera.near = 1; s.camera.far = 700; s.bias = -.0005; s.normalBias = .12; s.camera.updateProjectionMatrix();
       renderer.toneMappingExposure = w.night ? 1.2 : 1.05; bloom.strength = w.night ? .5 : .34; headlight.intensity = w.night ? 55 : 12; drawMap(c);
     }
@@ -79,13 +80,13 @@ function syncCars(dt: number) {
     v.root.position.set(p.x, world!.road(nowS[i]) + .02, p.z); v.root.rotation.set(-Math.atan2(world!.road(nowS[i] + 3) - world!.road(nowS[i] - 3), 6) * along, p.yaw, 0);
     v.body.rotation.z += (car.steer * Math.min(1, sp / 30) * .035 - v.body.rotation.z) * (1 - Math.exp(-dt * 8)); v.body.rotation.x += ((car.boosting ? -.018 : 0) - v.body.rotation.x) * (1 - Math.exp(-dt * 6));
     spin[i] = (spin[i] ?? 0) + fw * dt / .38; v.wheels.forEach((w, k) => { w.rotation.y = k < 2 ? -car.steer * .42 : 0; w.children[0].rotation.x = spin[i]; });
-    const br = i ? drive(race.c, car, race.cars).brake : input().brake; v.brake.emissiveIntensity = br ? 12 : world!.night ? 3.2 : 2.4; });
+    const br = i ? drive(race.c, car, race.cars).brake : input().brake; v.brake.emissiveIntensity = br ? 9 : world!.night ? 2.2 : 1.8; });
 }
 function follow(dt: number) {
   const car = race.cars[0], p = now[0], s = nowS[0], v = speed(car), sx = Math.sin(p.yaw), cz = Math.cos(p.yaw), mixv = v > 4 ? .45 : 0, want = Math.atan2(sx * (1 - mixv) + car.vx / (v || 1) * mixv, cz * (1 - mixv) + car.vz / (v || 1) * mixv);
   // 카메라는 차에서 늘 같은 거리에 두고 보는 방향만 부드럽게 따라 돈다
   if (Number.isNaN(camYaw) || view === 2) camYaw = want; else camYaw += Math.atan2(Math.sin(want - camYaw), Math.cos(want - camYaw)) * (1 - Math.exp(-dt * 7));
-  const dx = Math.sin(camYaw), dz = Math.cos(camYaw), y = world!.road(s), back = [6.2, 9, -.4][view], up = [1.95, 3.5, 1.12][view]; camera.position.set(p.x - dx * back, world!.road(s - back) + up, p.z - dz * back);
+  const dx = Math.sin(camYaw), dz = Math.cos(camYaw), y = world!.road(s), back = [5.4, 9, -.4][view], up = [1.78, 3.5, 1.12][view]; camera.position.set(p.x - dx * back, world!.road(s - back) + up, p.z - dz * back);
   shake = Math.max(0, shake - dt * 2.5); if (shake) { camera.position.x += (Math.random() - .5) * shake * .3; camera.position.y += (Math.random() - .5) * shake * .2; }
   look.set(p.x + dx * 9, y + [1.45, 1.2, 1.05][view], p.z + dz * 9); camera.lookAt(look);
   const port = innerHeight > innerWidth ? 14 : 0; fov += ((56 + port + v * .22 + (car.boosting ? 9 : 0)) - fov) * (1 - Math.exp(-dt * 5)); camera.fov = fov; camera.updateProjectionMatrix(); views[0].root.visible = view !== 2; aim(p.x + dx * 62, y, p.z + dz * 62);
@@ -112,18 +113,23 @@ function finish() {
   $('#end h2').textContent = pos === 1 ? '우승!' : `${pos}등`; $('#end p').textContent = clock(me.finish) + (rec ? ' · 새 최고 기록' : ` · 최고 ${clock(old)}`);
   $('#end ol').replaceChildren(...order(race).map((c, i) => { const li = document.createElement('li'); if (c === me) li.className = 'me'; for (const t of [String(i + 1), c.name, c.finish ? clock(c.finish) : '달리는 중']) { const s = document.createElement('span'); s.textContent = t; li.append(s); } return li; })); $('#hud').hidden = true; $('#end').hidden = false;
 }
+/** 뒷바퀴가 튀기는 물. 내 차는 많이, 가까운 상대 차는 조금 */
+function splash(dt: number) {
+  const me = now[0]; race.cars.forEach((c, i) => { const sp = speed(c), p = now[i], v = views[i].root.position; if (sp < 9 || (p.x - me.x) ** 2 + (p.z - me.z) ** 2 > 3600) return; const f = Math.min(1, sp / 42), sx = Math.sin(p.yaw), cz = Math.cos(p.yaw), k = dt * f * (lite ? .5 : 1);
+    for (const sd of [-1, 1]) for (const [rate, mist] of [[i ? 120 : 1300, false], [i ? 26 : 70, true]] as [number, boolean][]) for (let n = Math.floor(rate * k + Math.random()); n > 0; n--) { const b = 1.55 + Math.random() * sp * dt, o = sd * (.98 + (Math.random() - .5) * .22), out = sd * (.3 + Math.random() ** 2 * 5) * f, keep = .45 + Math.random() * .25; wet!.add(p.x - sx * b + cz * o, v.y + .08, p.z - cz * b - sx * o, c.vx * keep + cz * out, (mist ? .6 : .8 + Math.random() * 3) * f, c.vz * keep - sx * out, mist); } });
+}
 let last = performance.now(), acc = 0, T = 0, endT = 0, frames = 0, slow = 0; const auto = +(params.get('auto') ?? 0); // 시험용: 스스로 운전, 숫자는 빠르기
 function frame(at: number) {
   requestAnimationFrame(frame); const raw = at - last; last = at; if (!world || busy) return; const dt = Math.min(.05, raw / 1000); T += dt; world.tick(T);
   if (mode === 'race' || mode === 'end') {
     acc += dt * (auto || 1); const me = race.cars[0]; while (acc >= DT) { acc -= DT; before = race.cars.map(pose); const hit = stepRace(race, auto ? drive(race.c, me, race.cars) : input()), h = Math.max(hit, me.hit); if (h > 3) { if (shake < .2) sfx.hit(h); shake = Math.min(1, h * .08); } }
     const sl = Math.min(1, Math.max(0, Math.abs(me.slip) * 3.4 - .3)); if (sl > .15 && Math.random() < .7) for (const sd of [-.9, .9]) smoke.add(me.x - Math.sin(me.yaw) * 1.4 + Math.cos(me.yaw) * sd, world.road(me.p.s) + .35, me.z - Math.cos(me.yaw) * 1.4 - Math.sin(me.yaw) * sd);
-    syncCars(dt); follow(dt); hud(dt); smoke.tick(dt); engine(speed(me), race.count > 0 ? 0 : input().gas, sl, me.boosting, true);
+    syncCars(dt); follow(dt); splash(dt); hud(dt); smoke.tick(dt); engine(speed(me), race.count > 0 ? 0 : input().gas, sl, me.boosting, true);
     if (me.finish && mode === 'race') { endT += dt; if (endT > 2.2) finish(); } else endT = 0;
   } else { engine(0, 0, 0, false, false); if (mode === 'menu') { const a = T * .12, c = race.cars[0], y = world.road(c.p.s), w = innerWidth > innerHeight; camera.position.set(c.x + Math.sin(a) * 7.5, y + 1.7, c.z + Math.cos(a) * 7.5); camera.fov = w ? 52 : 70; camera.updateProjectionMatrix(); camera.lookAt(c.x, y + 2.2, c.z); views[0].root.visible = true; } }
-  const boosting = mode === 'race' && race.cars[0].boosting, vel = speed(race.cars[0]); blur += ((mode === 'race' ? (boosting ? .16 : Math.max(0, vel - 34) * .0022) : 0) - blur) * (1 - Math.exp(-dt * 6)); fire.tick(T, boosting ? 1 : 0); air?.tick(T, camera.position, renderer.domElement.height);
+  const boosting = mode === 'race' && race.cars[0].boosting, vel = speed(race.cars[0]); blur += ((mode === 'race' ? (boosting ? .16 : Math.max(0, vel - 22) * .0022) : 0) - blur) * (1 - Math.exp(-dt * 6)); fire.tick(T, boosting ? 1 : 0); air?.tick(T, camera.position, renderer.domElement.height); wet?.tick(T, renderer.domElement.height);
   draw();
   if (autoQ && !document.hidden && raw < 400 && mode === 'race') { frames++; if (raw > 21) slow++; if (frames >= 90) { if (slow > 40) { if (res > .7) res *= .85; else if (quality < 2) { quality++; res = 1; localStorage.setItem(QK, String(quality)); } resize(); } frames = slow = 0; } }
 }
 menu(); const first = params.get('map') === 'yeouido' ? 'yeouido' : 'gimpo'; await open(first); if (auto) begin(); requestAnimationFrame(frame);
-if (import.meta.env.DEV) Object.assign(window, { __g: { THREE, camera, renderer, get race(): Race { return race; }, get world() { return world; }, get scene() { return scene; }, get mode() { return mode; }, get quality() { return quality; }, open, begin, draw, aim, bloom, last1, mirror, mirrorOnly, fire, smoke, headlight, get air() { return air; }, composer, put(s: number, d = 0) { const c: Car = race.cars[0]; race.count = 0; place(race.c, c, s, d); c.dist = s - race.c.start; before = race.cars.map(pose); camYaw = NaN; syncCars(0); follow(1); } } });
+if (import.meta.env.DEV) Object.assign(window, { __g: { THREE, camera, renderer, get race(): Race { return race; }, get world() { return world; }, get scene() { return scene; }, get mode() { return mode; }, get quality() { return quality; }, open, begin, draw, aim, bloom, last1, mirror, mirrorOnly, fire, smoke, headlight, get wet() { return wet; }, get air() { return air; }, composer, put(s: number, d = 0) { const c: Car = race.cars[0]; race.count = 0; place(race.c, c, s, d); c.dist = s - race.c.start; before = race.cars.map(pose); camYaw = NaN; syncCars(0); follow(1); } } });
