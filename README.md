@@ -1,0 +1,58 @@
+# hangang_race_261224 (한강 레이스)
+
+## JIRA
+없음 (취미)
+
+## 목적
+실제 지도로 만든 동네를 달리는 3D 레이싱. 폰과 PC 브라우저에서 돈다.
+
+## 현재 상태
+첫 판 완성 (2026-12-24). 코스 2개, 상대 차 5대, 드리프트·부스터, 코스별 최고 기록(기기에 저장).
+- 배포: https://yongbard.github.io/hangang-race/ (레포 yongbard/hangang-race, main push → Actions 가 시험·빌드·배포)
+- 남음: 실제 폰에서 프레임과 조작 확인
+
+코스
+1. 김포: 한강센트럴자이 단지 안 도로 → 태장로 → 김포한강2로23번길(라베니체 옆) → 김포한강2로 → 김포한강4로 → 장기역. 2.9km, 늦은 오후
+2. 여의도: 여의대로(파크원 앞) → 여의동로 → 여의대방로 → 국제금융로(IFC 와 파크원 사이). 2.8km 두 바퀴, 해 진 뒤
+
+## 데이터
+- OpenStreetMap (ODbL, 화면에 출처 표시): 건물 외곽선·높이·층수·동 번호, 도로, 물, 공원, 역 출입구. 2026-12-24 에 받음
+- 땅 높이: AWS Terrain Tiles (terrarium, z14). 김포만 쓴다. 건물·나무 높이가 섞여 있어 낮은 값을 골라 부드럽게 한다
+- Poly Haven (CC0): 하늘 2개, 아스팔트·잔디·보도 재질
+- 원본은 data/raw (git 에 안 넣음), 변환한 맵은 src/public/maps
+
+실제와 다른 점
+- 길 폭은 경주용으로 13m, 16m 로 맞췄고 양쪽에 방호벽을 세웠다. 중앙분리대, 지하차도, 고가는 없다
+- 건물 겉모습(창문, 색, 상가 간판)은 종류별로 만들어 붙인 것이다. 외곽선과 위치는 실제다
+- 높이 정보가 없는 건물(김포의 주택·상가 대부분)은 종류와 넓이로 어림했다
+- 파크원 빨간 기둥, 더현대 지붕 기둥, IFC, 국회의사당 돔은 따로 모양을 넣었다
+
+## 모델(출처)
+차: Car Concept, © 2024 Darmstadt Graphics Group GmbH (Eric Chadwick), CC BY 4.0. 삼각형을 줄이고 색을 바꿈. 글꼴: Black Han Sans (SIL OFL)
+
+## 폴더 구조
+```
+hangang_race_261224/
+├── README.md, HISTORY.md, package.json, vite.config.ts, tsconfig.json
+├── .github/workflows/pages.yml   main push → 시험·빌드 → GitHub Pages
+├── src/                          Vite 루트
+│   ├── index.html, style.css     화면
+│   ├── main.ts                   카메라, 입력, 화면 표시, 화질 자동 조절
+│   ├── core.ts, core.test.ts     코스·차 움직임·상대 차·순위와 시험
+│   ├── world.ts                  땅·도로·나무·표지판·랜드마크
+│   ├── build.ts                  건물 세우기, 창문 셰이더, 간판 글자
+│   ├── car.ts, sound.ts          차 모델, 합성 소리
+│   ├── public/                   배포되는 에셋과 맵
+│   └── tools/                    bake-map(지도 변환), fetch-assets·optimize-assets(에셋), preview(지도 그림), shot(지점 캡처), play(끝까지 자동 주행), control(조작 확인)
+├── data/                         원본, 캡처 (git 에 안 넣음)
+└── conversations/                대화 기록 (git 에 안 넣음)
+```
+
+## 실행
+게임: npm run dev (http://localhost:5190), 시험: npm test, 형 검사: npm run typecheck, 빌드: npm run build
+맵 다시 만들기: node src/tools/bake-map.mjs (코스는 파일 위쪽 MAPS 의 via 좌표)
+화면 확인(개발 서버를 켠 뒤): node src/tools/play.mjs gimpo 1280 720, node src/tools/control.mjs phone, node src/tools/shot.mjs yeouido 60/2600
+주소 옵션: ?q=0·1·2 화질 고정, ?map=yeouido 여의도 먼저, ?auto=1 자동 운전(숫자는 빠르기)
+
+## 경로
+로컬: C:\Users\USER\Desktop\yongbeom\hangang_race_261224 (서버 없음)
