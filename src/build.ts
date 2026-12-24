@@ -67,11 +67,11 @@ float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); 
   tx = mix(tx, tx * mix(.55, 1.9, r) + vec3(.012, .016, .02), gGlass * (1. - shop * .7)); tx += tx * shop * gGlass * 1.6;
   vec3 tint = diffuseColor.rgb; float big = h21(floor(vec2(vCell.x * size.x / 2.9, vCell.y * size.y / 2.9))); diffuseColor.rgb = tx * mix(tint, mix(vec3(1.), tint, off), gGlass);
   diffuseColor.rgb *= mix(1., .97 + .05 * big, side * (1. - gGlass)); diffuseColor.rgb *= mix(1., mix(.72, 1., smoothstep(-.4, 2.6, vUp)), side);
-  float lit = mix(step(1. - .46 * uNight, r2), step(1. - .42 * uNight, h21(vec2(floor(id.x / 9.), id.y) + vInfo.y)) * (.25 + .5 * r) * step(.18, r2) * (.35 + .65 * (1. - f.y * 4. + floor(f.y * 4.))), off); lit = max(lit, shop * step(.12, r) * (.3 + .7 * uNight)); lit *= mix(.12, 1., uNight);
-  vec3 warm = mix(vec3(1., .68, .36), vec3(.86, .94, 1.), step(.66, h21(id + 3.1 + vInfo.y))); gGlow = warm * mix(vec3(.1) + tx * 3.2, vec3(.12) + tx * 2., off) * lit * gGlass; }`)
+  float lit = mix(step(1. - .46 * uNight, r2), step(1. - .42 * uNight, h21(vec2(floor(id.x / 9.), id.y) + vInfo.y)) * (.6 + .8 * r) * step(.18, r2) * (.35 + .65 * (1. - f.y * 4. + floor(f.y * 4.))), off); lit = max(lit, shop * step(.12, r) * (.3 + .7 * uNight)); lit *= mix(.12, 1., uNight);
+  vec3 warm = mix(vec3(1., .55, .2), vec3(.95, .9, .8), step(.74, h21(id + 3.1 + vInfo.y))); gGlow = warm * mix(vec3(.1) + tx * 3.2, vec3(.12) + tx * 2., off) * lit * gGlass; }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .06, gGlass);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(gN, 0.)).xyz);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gGlow * (.6 + uNight * .9);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gGlow * (.6 + uNight * 1.1);')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor = mix(material.specularColor, vec3(.17, .19, .2), gGlass); material.specularColorBlended = material.specularColor;')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= gSun; reflectedLight.directSpecular *= gSun;');
   };

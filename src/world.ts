@@ -5,7 +5,7 @@ import { type Course, type MapData, SEG, heightAt, pointAt, roadY } from './core
 import { Labels, Mesher, facade, hash } from './build.ts';
 import { asphalt, ground, plant, sides, street } from './street.ts';
 const C = (v: number | string) => new THREE.Color(v);
-export interface World { group: THREE.Group; sun: THREE.DirectionalLight; night: number; road(s: number): number; tick(t: number): void; places: { s: number; text: string }[]; sunDir: THREE.Vector3 }
+export interface World { group: THREE.Group; sun: THREE.DirectionalLight; night: number; road(s: number): number; tick(t: number): void; floor: THREE.Object3D[]; places: { s: number; text: string }[]; sunDir: THREE.Vector3 }
 const tl = new THREE.TextureLoader();
 const tex = async (f: string, srgb: boolean) => { const t = await tl.loadAsync(`assets/${f}.webp`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
 const PLACES: Record<string, [number, string][]> = { // 코스 위 거리 m, 보여 줄 이름
@@ -21,15 +21,16 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
   const [road, pave, brick, straw, leaf, treeC, treeN, sky, hdr] = await Promise.all([two('asphalt_04'), two('pavement_06'), two('brick_pavement_04'), two('withered_grass'), two('leaves_forest_ground'), card(`tree_col_${lite ? 2048 : 4096}`, true), card('tree_nor', false), tl.loadAsync(`assets/sky-${night ? 'dusk' : 'day'}.webp`), new HDRLoader().loadAsync(`assets/sky-${night ? 'dusk' : 'day'}.hdr`), document.fonts.load("40px 'Black Han Sans'", '한강센트럴자이장기역출발도착어린이보호구역천천히0123동')]);
   const trees = { map: treeC, normalMap: treeN };
   // 하늘과 빛. 해는 늦은 오후의 서남서쪽
-  const sunAz = Math.PI * .86, hdrAz = (night ? .61035 : .59961) * Math.PI * 2 - Math.PI, rot = hdrAz - sunAz, el = night ? .3 : .35;
+  const sunAz = Math.PI * .86, hdrAz = (night ? .61035 : .6123) * Math.PI * 2 - Math.PI, rot = hdrAz - sunAz, el = night ? .3 : .21;
   { const d = hdr.image.data as Uint16Array, top = THREE.DataUtils.toHalfFloat(9); for (let i = 0; i < d.length; i++) if (i % 4 < 3 && d[i] > top) d[i] = top; } // 해는 따로 비추므로 하늘 그림의 해는 눌러 둔다
   hdr.mapping = THREE.EquirectangularReflectionMapping; const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(hdr).texture; hdr.dispose(); pm.dispose();
-  scene.environmentRotation.set(0, rot, 0); scene.environmentIntensity = night ? .26 : 1.15;
-  sky.colorSpace = THREE.SRGBColorSpace; const dome = new THREE.Mesh(new THREE.SphereGeometry(3800, 48, 24, 0, Math.PI * 2, 0, Math.PI * .5625), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false, depthWrite: false, color: night ? 0x59628c : 0xffffff }));
+  scene.environmentRotation.set(0, rot, 0); scene.environmentIntensity = night ? .17 : .58;
+  sky.colorSpace = THREE.SRGBColorSpace; const dome = new THREE.Mesh(new THREE.SphereGeometry(3800, 48, 24, 0, Math.PI * 2, 0, Math.PI * .5625), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false, depthWrite: false, color: night ? 0x59628c : 0xffe2cc }));
   dome.rotation.y = rot; dome.renderOrder = -10; dome.name = 'sky'; group.add(dome);
-  scene.fog = new THREE.FogExp2(night ? 0x171d33 : 0xb4bcc6, night ? .00062 : .00046);
+  if (!night) (dome.material as THREE.Material).onBeforeCompile = s => { s.uniforms.uSun = { value: sunDir }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vD;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvD = mat3(modelMatrix) * position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vD; uniform vec3 uSun;').replace('#include <opaque_fragment>', 'float k = max(0., dot(normalize(vD), uSun)); outgoingLight = outgoingLight * (.62 + outgoingLight * .7) + vec3(1., .62, .3) * (pow(k, 24.) * .5 + pow(k, 400.) * 2.) + vec3(1., .85, .6) * smoothstep(.99965, .9998, k) * 9.;\n#include <opaque_fragment>'); }; // 해 둘레는 화면보다 밝은 값으로 두어 번지게 한다
+  scene.fog = new THREE.FogExp2(night ? 0x171d33 : 0xc08a6c, night ? .00062 : .0006);
   const sunDir = new THREE.Vector3(Math.cos(sunAz) * Math.cos(el), Math.sin(el), Math.sin(sunAz) * Math.cos(el));
-  const sun = new THREE.DirectionalLight(night ? 0x8ea6e0 : 0xffdcae, night ? .45 : 4.2); sun.castShadow = true; group.add(sun, sun.target); if (!night) group.add(new THREE.HemisphereLight(0xe6e4de, 0xcdbfa8, .7)); // 땅과 건물에서 튀어 온 빛: 그늘이 파랗고 까맣게 죽지 않게 한다
+  const sun = new THREE.DirectionalLight(night ? 0x8ea6e0 : 0xff9a4e, night ? .22 : 6.5); sun.castShadow = true; group.add(sun, sun.target); if (!night) group.add(new THREE.HemisphereLight(0xd8c0c0, 0xc08a60, .45)); // 땅과 건물에서 튀어 온 빛: 그늘이 파랗고 까맣게 죽지 않게 한다
   // 땅: 동네는 보도블록, 빈 땅은 마른 풀. 경계는 풀 무늬를 따라 들쭉날쭉하게 섞는다
   { const g = new THREE.BufferGeometry(), N = G.nx * G.nz, p = new Float32Array(N * 3), k1 = new Float32Array(N), uv = new Float32Array(N * 2), ix: number[] = [];
     for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) { const k = j * G.nx + i, x = G.x + i * G.s, z = G.z + j * G.s; p.set([x, G.h[k] / 100, z], k * 3); k1[k] = G.cover[k] === '0' ? 0 : 1; uv.set([x / 3, z / 3], k * 2); if (i < G.nx - 1 && j < G.nz - 1) ix.push(k, k + G.nx, k + 1, k + 1, k + G.nx, k + G.nx + 1); }
@@ -76,6 +77,7 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(p.flatMap((v, i) => i % 3 === 0 ? [v / 3, p[i + 2] / 3] : []), 2)); g.computeVertexNormals(); const e = new THREE.Mesh(g, layer(new THREE.MeshStandardMaterial({ color: 0xbfbfba, roughness: .85, map: road.map }), 9)); e.receiveShadow = true; group.add(e); }
 
   // 코스와의 거리(나무·간판 자리 고르기용)
+  const floor: THREE.Object3D[] = group.children.filter(o => (o as THREE.Mesh).isMesh && o.name !== 'sky');
   // 건물
   const lab = new Labels(), tiles = new Map<string, Mesher>(), solid = new Mesher(), glowM = new Mesher();
   const tile = (x: number, z: number) => { const k = Math.floor(x / 260) + ',' + Math.floor(z / 260); let t = tiles.get(k); if (!t) tiles.set(k, t = new Mesher()); return t; };
@@ -110,7 +112,7 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
       if (st === 2 && h < 60 && !/더현대|롯데마트/.test(name)) for (let f = 0; f < Math.min(4, h / 3.8 - .5); f++) for (let u = 3.4; u < l - 2.5; u += 6.6) { const r = hash(u + ax, f + az); if (r < .22) continue; const ti = Math.floor(hash(r, 9) * SHOPS.length), t = SHOPS[ti], b = SIGN_BG[ti % SIGN_BG.length], w = 4.4 + r * 1.6; const sx = ax + ex * u / l, sz = az + ez * u / l, sy = y + .4 + 3.45 + f * 3.8; solid.box(sx + nx * .12, sy - .6, sz + nz * .12, w + .1, 1.2, .3, Math.atan2(nx, nz), C(b[0]).multiplyScalar(.7)); lab.add(lab.cell(t, b[0], b[1]), sx + nx * .29, sy, sz + nz * .29, nx, nz, w, 1.12); }
     } }
   }
-  const fm = await facade(night, sunDir, lite); for (const t of tiles.values()) { const e = new THREE.Mesh(t.geo(), fm); e.castShadow = e.receiveShadow = true; group.add(e); }
+  const fm = await facade(night || .42, sunDir, lite); for (const t of tiles.values()) { const e = new THREE.Mesh(t.geo(), fm); e.castShadow = e.receiveShadow = true; group.add(e); }
 
   // 나무와 가로등: 건물·다른 도로와 겹치지 않는 자리만
   const roadGrid = new Set<string>(), key = (x: number, z: number) => Math.round(x / 3) + ',' + Math.round(z / 3);
@@ -120,7 +122,7 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
   for (const b of m.buildings) { const q = pair(b[3]); for (let i = 0; i < q.length; i++) { const e = q[(i + 1) % q.length], l = Math.hypot(e[0] - q[i][0], e[1] - q[i][1]); for (let t = 0; t <= l; t += 3) mark(q[i][0] + (e[0] - q[i][0]) * t / l, q[i][1] + (e[1] - q[i][1]) * t / l, 3); } }
   for (const w of m.water) { const q = pair(w); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [a, b] of q) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); z0 = Math.min(z0, b); z1 = Math.max(z1, b); } for (let x = x0; x < x1; x += 3) for (let z = z0; z < z1; z += 3) if (inside(x, z, q)) roadGrid.add(key(x, z)); }
   const free = (x: number, z: number) => !roadGrid.has(key(x, z)), dry = (x: number, z: number) => H(x, z) > (night ? -.5 : -2);
-  const S = sides(m, c, free); street(m, c, group, S, { asphalt: road, pave, brick, leaf, tree: trees }, night);
+  const S = sides(m, c, free), had = group.children.length; street(m, c, group, S, { asphalt: road, pave, brick, leaf, tree: trees }, night); floor.push(...group.children.slice(had));
   // 나무 그림 번호: 0 ~ 3 소나무, 4·5 겨울나무, 6 갈색 잎, 7 누런 잎
   const spots: number[][] = [], lamps: number[][] = [], pine = (x: number, z: number) => { const r = hash(x, z); spots.push([x, z, 8 + r * 5, Math.floor(hash(z, x) * 4)]); }, leafy = (x: number, z: number, bare: number) => { const r = hash(z, x); spots.push([x, z, 5.2 + hash(x, z) * 2.6, r < bare ? 4 + Math.floor(r * 40) % 2 : 6 + Math.floor(r * 40) % 2]); };
   for (let s = 8; s < c.n * SEG - 6; s += 9) for (const k of [0, 1]) { const sd = k * 2 - 1, i = Math.floor(s / SEG) % c.n, q = pointAt(c, s, sd * (c.half + 1.7)); if (S.kind[k][i] === 0) leafy(q.x, q.z, night ? .25 : .55); if (S.kind[k][i] === 2 && s % 2) { const w = pointAt(c, s, sd * (c.half + .62)); spots.push([w.x, w.z, 4.2, Math.floor(hash(s, k) * 4)]); }
@@ -131,9 +133,9 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
   for (const b of m.buildings) if (b[0] === 0) for (let i = 0; i < b[3].length; i += 4) { const x = b[3][i] + (hash(i, b[3][0]) - .5) * 34, z = b[3][i + 1] + (hash(b[3][1], i) - .5) * 34; if (free(x, z) && near(x, z)[0] < 260) hash(x, 5) > .5 ? pine(x, z) : leafy(x, z, .5); }
   plant(group, spots, H, trees, night, sunDir);
   { const pole = new Mesher(), gray = C(night ? '#3b4048' : '#8d9194'); pole.box(0, 0, 0, .18, 8.4, .18, 0, gray); pole.box(1.3, 8.3, 0, 2.8, .13, .13, 0, gray); const head = new THREE.BoxGeometry(.95, .1, .3); head.translate(2.4, 8.22, 0);
-    const L = lamps.length, a = new THREE.InstancedMesh(pole.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .4 }), L), b = new THREE.InstancedMesh(head, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd9a0, emissiveIntensity: night ? 9 : .2 }), L), mx = new THREE.Matrix4(), e = new THREE.Euler();
+    const L = lamps.length, a = new THREE.InstancedMesh(pole.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .4 }), L), b = new THREE.InstancedMesh(head, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd9a0, emissiveIntensity: night ? 11 : 5 }), L), mx = new THREE.Matrix4(), e = new THREE.Euler();
     const pool = new THREE.InstancedMesh(new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: radial(), color: 0xffb870, transparent: true, opacity: .3, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -12, polygonOffsetUnits: -40, fog: false }), L);
-    lamps.forEach(([x, z, r], i) => { mx.makeRotationFromEuler(e.set(0, r, 0)); mx.setPosition(x, H(x, z), z); a.setMatrixAt(i, mx); b.setMatrixAt(i, mx); mx.identity(); mx.setPosition(x + Math.cos(r) * 3, H(x, z) + .16, z - Math.sin(r) * 3); pool.setMatrixAt(i, mx); }); group.add(a, b); if (night) group.add(pool); }
+    lamps.forEach(([x, z, r], i) => { mx.makeRotationFromEuler(e.set(0, r, 0)); mx.setPosition(x, H(x, z), z); a.setMatrixAt(i, mx); b.setMatrixAt(i, mx); mx.identity(); mx.setPosition(x + Math.cos(r) * 3, H(x, z) + .16, z - Math.sin(r) * 3); pool.setMatrixAt(i, mx); }); group.add(a, b); (pool.material as THREE.MeshBasicMaterial).opacity = night ? .3 : .1; group.add(pool); floor.push(pool); }
 
   // 파란 도로 표지판과 신호등: 길 이름이 바뀌는 모퉁이 앞에 실제 길 이름으로 세운다
   const gate = (s: number, text: string, bg: string, tall = 0) => { const q = pointAt(c, s), y = H(q.x, q.z), yaw = Math.atan2(q.tx, q.tz), W = c.half + 1; for (const sd of [-1, 1]) solid.box(q.x - q.tz * W * sd, y - .5, q.z + q.tx * W * sd, .4, 7.8 + tall, .4, yaw, C('#5d656d')); solid.box(q.x, y + 6.9 + tall, q.z, W * 2, .3, .3, yaw, C('#5d656d')); const w = tall ? W * 1.9 : 9, h = w / 4; for (const f of tall ? [1, -1] : [1]) lab.add(lab.cell(text, bg, '#ffffff'), q.x - q.tx * .3 * f, y + 6.9 + tall * .5, q.z - q.tz * .3 * f, -q.tx * f, -q.tz * f, w, h); return { q, y, yaw, W }; };
@@ -144,9 +146,9 @@ export async function buildWorld(m: MapData, c: Course, scene: THREE.Scene, rend
   gate(c.start, m.id === 'gimpo' ? '한강센트럴자이  출발' : '파크원  출발 · 도착', '#101418', 1.6); if (!c.loop) gate(c.start + c.length, '장기역  도착', '#6d5310', 1.6);
   // 지하철역 출입구
   for (const [x, z, ref] of m.entrances) { const [d, i] = near(x, z); if (d > 260) continue; const yaw = Math.atan2(c.tx[i], c.tz[i]); let ex = x, ez = z; if (d < c.half + 4) { const q = pointAt(c, i * SEG, Math.sign((x - c.x[i]) * -c.tz[i] + (z - c.z[i]) * c.tx[i]) * (c.half + 5)); ex = q.x; ez = q.z; } const y = H(ex, ez), st = m.id === 'gimpo' ? '장기역' : z > -80 && x < -100 ? '여의도역' : '여의나루역'; solid.box(ex, y - .3, ez, 3.4, 1.2, 7, yaw, C('#b8bcc0')); solid.box(ex, y + 3.1, ez, 4, .25, 8, yaw, C('#a9b0b5')); for (const [a, b] of [[-1.6, -3.3], [1.6, -3.3], [-1.6, 3.3], [1.6, 3.3]]) solid.box(ex + a * Math.cos(yaw) + b * Math.sin(yaw), y, ez - a * Math.sin(yaw) + b * Math.cos(yaw), .16, 3.2, .16, yaw, C('#80878d')); for (const f of [1, -1]) lab.add(lab.cell(`${st} ${ref}번 출구`, m.id === 'gimpo' ? '#a17a14' : '#5a2d91', '#fff'), ex + c.tx[i] * 4.1 * f, y + 3.6, ez + c.tz[i] * 4.1 * f, c.tx[i] * f, c.tz[i] * f, 4.2, 1.05); }
-  { const e = new THREE.Mesh(solid.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .2 })); e.castShadow = true; group.add(e); const g = new THREE.Mesh(glowM.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .4, emissive: 0xc0101a, emissiveIntensity: night ? .75 : 0 })); g.castShadow = true; group.add(g); group.add(lab.mesh(night ? .32 : .08)); }
+  { const e = new THREE.Mesh(solid.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .55, metalness: .2 })); e.castShadow = true; group.add(e); const g = new THREE.Mesh(glowM.geo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .4, emissive: 0xc0101a, emissiveIntensity: night ? .75 : 0 })); g.castShadow = true; group.add(g); group.add(lab.mesh(night ? .6 : .3)); }
   scene.add(group);
-  return { group, sun, night, road: s => roadY(c, m.rh, s), tick: t => { wave.value = t; }, places: PLACES[m.id].map(([s, text]) => ({ s, text })), sunDir };
+  return { group, floor, sun, night, road: s => roadY(c, m.rh, s), tick: t => { wave.value = t; }, places: PLACES[m.id].map(([s, text]) => ({ s, text })), sunDir };
 }
 const inside = (x: number, z: number, p: number[][]) => { let r = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) r = !r; return r; };
 export function radial() { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!, r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, '#fff'); r.addColorStop(.35, '#777'); r.addColorStop(1, '#000'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }

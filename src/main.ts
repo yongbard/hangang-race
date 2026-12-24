@@ -3,23 +3,30 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { type Car, DT, type Input, type MapData, type Pose, type Race, SEG, between, clock, drive, lapOf, makeCourse, newRace, order, place, pose, project, speed, stepRace } from './core.ts';
 import { type World, buildWorld, radial } from './world.ts';
 import { type CarView, PAINTS, makeCar } from './car.ts';
+import { drawMirror, drift, finish as finishPass, flame, mirror } from './fx.ts';
 import { engine, muted, setMuted, sfx, startAudio } from './sound.ts';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!, params = new URLSearchParams(location.search);
-// 화질: 0 높음(번짐 포함) 1 폰 2 낮음. 폰은 1 에서 시작하고, 느리면 해상도를 먼저 줄인 뒤 단계를 내린다. ?q= 로 고정
-const autoQ = !params.has('q'), QK = 'hangang-race-q2'; let quality = Math.min(2, Math.max(0, +(params.get('q') ?? localStorage.getItem(QK) ?? (matchMedia('(pointer: coarse)').matches ? 1 : 0)) | 0)), res = 1;
-const lite = quality > 0; // 폰: 후처리 없이 바로 그리고, 작은 그림을 쓴다
-const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('#view'), antialias: lite, powerPreference: 'high-performance' });
+// 화질: 0 높음 1 폰 2 낮음(반사·번짐 끔). 폰은 1 에서 시작하고, 느리면 해상도를 먼저 줄인 뒤 단계를 내린다. ?q= 로 고정
+const autoQ = !params.has('q'), QK = 'hangang-race-q3'; let quality = Math.min(2, Math.max(0, +(params.get('q') ?? localStorage.getItem(QK) ?? (matchMedia('(pointer: coarse)').matches ? 1 : 0)) | 0)), res = 1;
+const lite = quality > 0; // 폰: 작은 그림을 쓴다
+const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('#view'), antialias: false, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const camera = new THREE.PerspectiveCamera(62, 1, .4, 5200); let scene = new THREE.Scene();
-const composer = lite ? null : new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), rp = new RenderPass(scene, camera), bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .5, 1);
-composer?.addPass(rp); composer?.addPass(bloom); composer?.addPass(new OutputPass());
-const draw = () => composer ? composer.render() : renderer.render(scene, camera);
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), rp = new RenderPass(scene, camera), bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .6, 1);
+composer.addPass(rp); composer.addPass(bloom); const last1 = finishPass(), post = last1.material.uniforms; composer.addPass(last1);
+const fire = flame(), sunP = new THREE.Vector3(), fwd = new THREE.Vector3(); let air: ReturnType<typeof drift> | null = null, blur = 0;
+const mirrorOnly = () => { const k = lite ? .3 : .5; if (world) drawMirror(renderer, scene, camera, world.road(nowS[0] ?? 0) + .02, world.floor, Math.round(renderer.domElement.width * k), Math.round(renderer.domElement.height * k)); };
+function draw() {
+  mirror.uRefOn.value = quality < 2 && world ? 1 : 0; if (quality < 2) mirrorOnly();
+  // 해가 화면 앞쪽에 있을 때만 햇살을 그린다
+  if (world) { camera.updateMatrixWorld(); sunP.copy(world.sunDir).multiplyScalar(1000).add(camera.position).project(camera); const f = camera.getWorldDirection(fwd).dot(world.sunDir); post.uSun.value.set(sunP.x * .5 + .5, sunP.y * .5 + .5, 0); post.uRay.value = world.night || quality > 1 ? 0 : .9 * THREE.MathUtils.smoothstep(f, .3, .8); post.uNight.value = world.night; post.uBlur.value = quality > 1 ? 0 : blur; }
+  composer.render();
+}
 function resize() {
-  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, [2, 1.75, 1.1][quality]) * res; renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer?.setPixelRatio(r); composer?.setSize(w, h);
+  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, [2, 1.5, 1.1][quality]) * res; renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer.setPixelRatio(r); composer.setSize(w, h); if (lite) bloom.setSize(w * r / 2, h * r / 2);
   bloom.enabled = quality < 2; camera.aspect = w / h; camera.updateProjectionMatrix();
   if (world) { const s = [2048, 1536, 0][quality]; world.sun.castShadow = s > 0; if (s && world.sun.shadow.mapSize.x !== s) { world.sun.shadow.mapSize.set(s, s); world.sun.shadow.map?.dispose(); world.sun.shadow.map = null; } }
 }
@@ -36,11 +43,13 @@ async function open(id: string) {
       const cars = await Promise.all([makeCar(false, PAINTS[paint], w.night), ...[1, 2, 3, 4, 5].map(i => makeCar(true, PAINTS[(paint + i) % PAINTS.length], w.night))]);
       scene.traverse(o => { const e = o as THREE.Mesh; if (e.geometry && !views.some(v => { let q: THREE.Object3D | null = o; while (q) { if (q === v.root) return true; q = q.parent; } return false; })) e.geometry.dispose(); });
       world?.group.traverse(o => { const q = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (q) { for (const t of [q.map, q.normalMap, q.emissiveMap]) t?.dispose(); q.dispose(); } }); scene.environment?.dispose();
-      scene = next; rp.scene = scene; world = w; map = m; views = cars; for (const v of cars) scene.add(v.root); if (lite) for (const v of cars.slice(1)) v.root.traverse(o => { o.castShadow = false; }); // 폰: 상대 차는 바닥 그늘만 scene.add(smoke.pts, headlight, headlight.target);
+      scene = next; rp.scene = scene; world = w; map = m; views = cars; for (const v of cars) scene.add(v.root); 
+      if (lite) for (const v of cars.slice(1)) v.root.traverse(o => { o.castShadow = false; }); // 폰: 상대 차는 바닥 그늘만
+      scene.add(smoke.pts, headlight, headlight.target); cars[0].root.add(fire.g); air?.e.geometry.dispose(); air = drift(w.night, lite ? 160 : 320); scene.add(air.e); w.floor.push(air.e, smoke.pts);
       const s = w.sun.shadow; s.camera.left = s.camera.bottom = -SH; s.camera.right = s.camera.top = SH; s.camera.near = 1; s.camera.far = 700; s.bias = -.0005; s.normalBias = .12; s.camera.updateProjectionMatrix();
-      renderer.toneMappingExposure = w.night ? 1.15 : 1.35; bloom.strength = w.night ? .42 : .12; headlight.intensity = w.night ? 55 : 0; drawMap(c);
+      renderer.toneMappingExposure = w.night ? 1.2 : 1.05; bloom.strength = w.night ? .5 : .34; headlight.intensity = w.night ? 55 : 12; drawMap(c);
     }
-    race = newRace(makeCourse(map)); before = race.cars.map(pose); lastPlace = ''; camYaw = NaN; resize(); syncCars(0); follow(1); renderer.setRenderTarget(composer?.renderTarget1 ?? null); await renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); draw();
+    race = newRace(makeCourse(map)); before = race.cars.map(pose); lastPlace = ''; camYaw = NaN; resize(); syncCars(0); follow(1); renderer.setRenderTarget(composer.renderTarget1); await renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); draw();
   } finally { busy = false; $('#fade').classList.add('off'); }
 }
 function begin() { mode = 'race'; acc = 0; lastCount = 9; $('#menu').hidden = $('#stop').hidden = $('#end').hidden = true; $('#hud').hidden = false; startAudio(); $('#pads').hidden = !touch; document.body.classList.toggle('touch-on', touch); }
@@ -70,7 +79,7 @@ function syncCars(dt: number) {
     v.root.position.set(p.x, world!.road(nowS[i]) + .02, p.z); v.root.rotation.set(-Math.atan2(world!.road(nowS[i] + 3) - world!.road(nowS[i] - 3), 6) * along, p.yaw, 0);
     v.body.rotation.z += (car.steer * Math.min(1, sp / 30) * .035 - v.body.rotation.z) * (1 - Math.exp(-dt * 8)); v.body.rotation.x += ((car.boosting ? -.018 : 0) - v.body.rotation.x) * (1 - Math.exp(-dt * 6));
     spin[i] = (spin[i] ?? 0) + fw * dt / .38; v.wheels.forEach((w, k) => { w.rotation.y = k < 2 ? -car.steer * .42 : 0; w.children[0].rotation.x = spin[i]; });
-    const br = i ? drive(race.c, car, race.cars).brake : input().brake; v.brake.emissiveIntensity = br ? 7 : world!.night ? 1.8 : .5; });
+    const br = i ? drive(race.c, car, race.cars).brake : input().brake; v.brake.emissiveIntensity = br ? 12 : world!.night ? 3.2 : 2.4; });
 }
 function follow(dt: number) {
   const car = race.cars[0], p = now[0], s = nowS[0], v = speed(car), sx = Math.sin(p.yaw), cz = Math.cos(p.yaw), mixv = v > 4 ? .45 : 0, want = Math.atan2(sx * (1 - mixv) + car.vx / (v || 1) * mixv, cz * (1 - mixv) + car.vz / (v || 1) * mixv);
@@ -112,8 +121,9 @@ function frame(at: number) {
     syncCars(dt); follow(dt); hud(dt); smoke.tick(dt); engine(speed(me), race.count > 0 ? 0 : input().gas, sl, me.boosting, true);
     if (me.finish && mode === 'race') { endT += dt; if (endT > 2.2) finish(); } else endT = 0;
   } else { engine(0, 0, 0, false, false); if (mode === 'menu') { const a = T * .12, c = race.cars[0], y = world.road(c.p.s), w = innerWidth > innerHeight; camera.position.set(c.x + Math.sin(a) * 7.5, y + 1.7, c.z + Math.cos(a) * 7.5); camera.fov = w ? 52 : 70; camera.updateProjectionMatrix(); camera.lookAt(c.x, y + 2.2, c.z); views[0].root.visible = true; } }
+  const boosting = mode === 'race' && race.cars[0].boosting, vel = speed(race.cars[0]); blur += ((mode === 'race' ? (boosting ? .16 : Math.max(0, vel - 34) * .0022) : 0) - blur) * (1 - Math.exp(-dt * 6)); fire.tick(T, boosting ? 1 : 0); air?.tick(T, camera.position, renderer.domElement.height);
   draw();
   if (autoQ && !document.hidden && raw < 400 && mode === 'race') { frames++; if (raw > 21) slow++; if (frames >= 90) { if (slow > 40) { if (res > .7) res *= .85; else if (quality < 2) { quality++; res = 1; localStorage.setItem(QK, String(quality)); } resize(); } frames = slow = 0; } }
 }
 menu(); const first = params.get('map') === 'yeouido' ? 'yeouido' : 'gimpo'; await open(first); if (auto) begin(); requestAnimationFrame(frame);
-if (import.meta.env.DEV) Object.assign(window, { __g: { THREE, camera, renderer, get race(): Race { return race; }, get world() { return world; }, get scene() { return scene; }, get mode() { return mode; }, get quality() { return quality; }, open, begin, draw, aim, put(s: number, d = 0) { const c: Car = race.cars[0]; race.count = 0; place(race.c, c, s, d); c.dist = s - race.c.start; before = race.cars.map(pose); camYaw = NaN; syncCars(0); follow(1); } } });
+if (import.meta.env.DEV) Object.assign(window, { __g: { THREE, camera, renderer, get race(): Race { return race; }, get world() { return world; }, get scene() { return scene; }, get mode() { return mode; }, get quality() { return quality; }, open, begin, draw, aim, bloom, last1, mirror, mirrorOnly, fire, smoke, headlight, get air() { return air; }, composer, put(s: number, d = 0) { const c: Car = race.cars[0]; race.count = 0; place(race.c, c, s, d); c.dist = s - race.c.start; before = race.cars.map(pose); camYaw = NaN; syncCars(0); follow(1); } } });
