@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DT, type MapData, drive, heightAt, makeCourse, newRace, order, pointAt, project, spawn, speed, stepCar, stepRace, total, clock } from './core.ts';
+import { DT, SEG, type MapData, between, drive, pose, roadY, heightAt, makeCourse, newRace, order, pointAt, project, spawn, speed, stepCar, stepRace, total, clock } from './core.ts';
 const load = (id: string) => JSON.parse(readFileSync(`src/public/maps/${id}.json`, 'utf8')) as MapData;
 describe.each(['gimpo', 'yeouido'])('%s', id => {
   const m = load(id), c = makeCourse(m);
@@ -32,6 +32,14 @@ describe.each(['gimpo', 'yeouido'])('%s', id => {
     for (let i = 0; i < 40; i++) stepCar(c, k, { steer: 1, gas: 1, brake: 0, drift: true, boost: false }); expect(k.boost).toBeGreaterThan(0);
     const run = (boost: boolean) => { const q = spawn(c, 1300, 0, 'a'); q.boost = 1; for (let i = 0; i < 1.5 / DT; i++) stepCar(c, q, { steer: 0, gas: 1, brake: 0, drift: false, boost }); return speed(q); };
     expect(run(true)).toBeGreaterThan(run(false) + 3);
+  });
+  it('화면이 60Hz 가 아니어도 차가 고르게 움직인다', () => {
+    for (const hz of [60, 90, 120, 144]) { const r = newRace(c); let acc = 0, old = pose(r.cars[0]), last = old; const v: number[] = [];
+      for (let f = 0; f < hz * 14; f++) { acc += 1 / hz; while (acc >= DT) { acc -= DT; old = pose(r.cars[0]); stepRace(r, drive(c, r.cars[0], r.cars)); } const q = between(old, r.cars[0], acc / DT); if (f > hz * 9) v.push(Math.hypot(q.x - last.x, q.z - last.z) * hz); last = q; }
+      let jump = 0; for (let i = 1; i < v.length; i++) jump = Math.max(jump, Math.abs(v[i] - v[i - 1])); expect(jump).toBeLessThan(2.5); }
+  });
+  it('길 높이가 매끈하다: 시속 180km 에서 위아래 가속이 1.5m/s² 아래', () => {
+    let k = 0; for (let i = 2; i < c.n - 2; i++) k = Math.max(k, Math.abs(roadY(c, m.rh, (i + 1) * SEG) - 2 * roadY(c, m.rh, i * SEG) + roadY(c, m.rh, (i - 1) * SEG)) / SEG ** 2); expect(k * 2500).toBeLessThan(1.5);
   });
   it('코스 땅이 가파르지 않다', () => { for (let i = 1; i < c.n; i++) expect(Math.abs(heightAt(m.grid, c.x[i], c.z[i]) - heightAt(m.grid, c.x[i - 1], c.z[i - 1]))).toBeLessThan(.5); });
 });

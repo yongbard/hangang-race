@@ -1,6 +1,6 @@
 // 경주 규칙: 코스, 차 움직임, 상대 차, 순위. 화면과 떼어 놓아 시험할 수 있게 한다. 길이 m, 시간 초.
 export interface MapData {
-  id: string; name: string; loop: boolean; width: number; route: number[]; names: [number, string][];
+  id: string; name: string; loop: boolean; width: number; route: number[]; rh: number[]; names: [number, string][];
   grid: { x: number; z: number; s: number; nx: number; nz: number; cover: string; h: number[] };
   roads: [number, number, number[]][]; cross: number[][]; parks: [number, number[]][]; water: number[][];
   buildings: [number, number, number, number[], string?][]; entrances: [number, number, string][]; signals: number[][];
@@ -138,10 +138,19 @@ export function stepRace(r: Race, me: Input) {
   });
   return collide(r.cars);
 }
+export interface Pose { x: number; z: number; yaw: number }
+export const pose = (c: Car): Pose => ({ x: c.x, z: c.z, yaw: c.yaw });
+/** 화면에 그릴 자리: 직전 계산과 지금 계산 사이를 t(0 ~ 1)로 잇는다. 화면 주사율이 60Hz 가 아니어도 덜컹거리지 않는다 */
+export function between(a: Pose, b: Pose, t: number): Pose {
+  if (Math.hypot(b.x - a.x, b.z - a.z) > 8) return pose(b as Car); // 길 위로 되돌릴 때는 잇지 않는다
+  return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, yaw: a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * t };
+}
+/** 코스 위 높이. rh 는 4m 마다의 길 높이 */
+export function roadY(c: Course, rh: number[], s: number) { const f = s / SEG, i = Math.floor(f), a = rh[wrap(c, i)]; return a + (rh[wrap(c, i + 1)] - a) * (f - i); }
 /** 땅 높이. 바닥 격자의 삼각형과 똑같이 나눠서 길이 땅에 묻히지 않는다 */
 export function heightAt(g: MapData['grid'], x: number, z: number) {
   const fx = Math.min(g.nx - 1.001, Math.max(0, (x - g.x) / g.s)), fz = Math.min(g.nz - 1.001, Math.max(0, (z - g.z) / g.s)), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j;
   const a = g.h[j * g.nx + i], b = g.h[j * g.nx + i + 1], c = g.h[(j + 1) * g.nx + i], d = g.h[(j + 1) * g.nx + i + 1];
-  return (u + v < 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v)) / 10;
+  return (u + v < 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v)) / 100;
 }
 export const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;

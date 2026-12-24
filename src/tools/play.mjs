@@ -4,7 +4,7 @@ const [,, id, W, H, url = 'http://localhost:5190/'] = process.argv, tag = `${id}
 const b = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] }), p = await b.newPage(); const errs = [];
 p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); }); p.on('pageerror', e => errs.push(e.message)); const wait = t => new Promise(r => setTimeout(r, t));
 await p.setViewport({ width: +W, height: +H, deviceScaleFactor: phone ? 2 : 1, isMobile: phone, hasTouch: phone });
-let t = Date.now(); await p.goto(url + '?q=0&auto=5&map=' + id); await p.waitForFunction("document.querySelector('#fade').classList.contains('off')", { timeout: 40000 }); console.log(tag, '첫 화면', Date.now() - t + 'ms');
+let t = Date.now(); await p.goto(url + `?q=${phone ? 1 : 0}&auto=5&map=` + id); await p.waitForFunction("document.querySelector('#fade').classList.contains('off')", { timeout: 40000 }); console.log(tag, '첫 화면', Date.now() - t + 'ms');
 // 자동으로 바로 달린다. 달리는 중 화면
 await wait(4200); await p.screenshot({ path: `data/shots/${tag}-race.png` });
 const fps = await p.evaluate(() => new Promise(r => { let n = 0; const s = performance.now(); const f = () => { n++; performance.now() - s < 2500 ? requestAnimationFrame(f) : r(n / 2.5); }; requestAnimationFrame(f); })); console.log(tag, '초당 화면', fps.toFixed(0));

@@ -4,22 +4,24 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { type Car, DT, type Input, type MapData, type Race, SEG, clock, drive, lapOf, makeCourse, newRace, order, place, speed, stepRace } from './core.ts';
+import { type Car, DT, type Input, type MapData, type Pose, type Race, SEG, between, clock, drive, lapOf, makeCourse, newRace, order, place, pose, project, speed, stepRace } from './core.ts';
 import { type World, buildWorld, radial } from './world.ts';
 import { type CarView, PAINTS, makeCar } from './car.ts';
 import { engine, muted, setMuted, sfx, startAudio } from './sound.ts';
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!, params = new URLSearchParams(location.search);
-const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('#view'), antialias: false, powerPreference: 'high-performance' });
+// 화질: 0 높음(번짐 포함) 1 폰 2 낮음. 폰은 1 에서 시작하고, 느리면 해상도를 먼저 줄인 뒤 단계를 내린다. ?q= 로 고정
+const autoQ = !params.has('q'), QK = 'hangang-race-q2'; let quality = Math.min(2, Math.max(0, +(params.get('q') ?? localStorage.getItem(QK) ?? (matchMedia('(pointer: coarse)').matches ? 1 : 0)) | 0)), res = 1;
+const lite = quality > 0; // 폰: 후처리 없이 바로 그리고, 작은 그림을 쓴다
+const renderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('#view'), antialias: lite, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const camera = new THREE.PerspectiveCamera(62, 1, .4, 5200); let scene = new THREE.Scene();
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), rp = new RenderPass(scene, camera), bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .5, 1);
-composer.addPass(rp); composer.addPass(bloom); composer.addPass(new OutputPass());
-// 화질: 0 높음 1 중간 2 낮음. 느리면 스스로 내린다. ?q= 로 고정
-const autoQ = !params.has('q'); let quality = autoQ ? Math.min(2, +(localStorage.getItem('hangang-race-q') ?? 0)) : Math.min(2, Math.max(0, +params.get('q')! | 0));
+const composer = lite ? null : new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })), rp = new RenderPass(scene, camera), bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), .3, .5, 1);
+composer?.addPass(rp); composer?.addPass(bloom); composer?.addPass(new OutputPass());
+const draw = () => composer ? composer.render() : renderer.render(scene, camera);
 function resize() {
-  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, [2, 1.4, 1][quality]); renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer.setPixelRatio(r); composer.setSize(w, h);
+  const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, [2, 1.75, 1.1][quality]) * res; renderer.setPixelRatio(r); renderer.setSize(w, h, false); composer?.setPixelRatio(r); composer?.setSize(w, h);
   bloom.enabled = quality < 2; camera.aspect = w / h; camera.updateProjectionMatrix();
-  if (world) { const s = [2048, 1024, 0][quality]; world.sun.castShadow = s > 0; if (s && world.sun.shadow.mapSize.x !== s) { world.sun.shadow.mapSize.set(s, s); world.sun.shadow.map?.dispose(); world.sun.shadow.map = null; } }
+  if (world) { const s = [2048, 1536, 0][quality]; world.sun.castShadow = s > 0; if (s && world.sun.shadow.mapSize.x !== s) { world.sun.shadow.mapSize.set(s, s); world.sun.shadow.map?.dispose(); world.sun.shadow.map = null; } }
 }
 let world: World | null = null, map: MapData, race: Race, views: CarView[] = [], mode: 'menu' | 'race' | 'pause' | 'end' = 'menu', busy = false, view = 0, paint = +(localStorage.getItem('hangang-race-paint') ?? 0) % PAINTS.length;
 const recKey = (id: string) => 'hangang-race-best-' + id;
@@ -30,15 +32,15 @@ async function open(id: string) {
   if (busy) return; busy = true; $('#fade').classList.remove('off');
   try {
     if (map?.id !== id) {
-      const m: MapData = await (await fetch(`maps/${id}.json`)).json(); const next = new THREE.Scene(), c = makeCourse(m), w = await buildWorld(m, c, next, renderer);
+      const m: MapData = await (await fetch(`maps/${id}.json`)).json(); const next = new THREE.Scene(), c = makeCourse(m), w = await buildWorld(m, c, next, renderer, lite);
       const cars = await Promise.all([makeCar(false, PAINTS[paint], w.night), ...[1, 2, 3, 4, 5].map(i => makeCar(true, PAINTS[(paint + i) % PAINTS.length], w.night))]);
       scene.traverse(o => { const e = o as THREE.Mesh; if (e.geometry && !views.some(v => { let q: THREE.Object3D | null = o; while (q) { if (q === v.root) return true; q = q.parent; } return false; })) e.geometry.dispose(); });
       world?.group.traverse(o => { const q = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (q) { for (const t of [q.map, q.normalMap, q.emissiveMap]) t?.dispose(); q.dispose(); } }); scene.environment?.dispose();
-      scene = next; rp.scene = scene; world = w; map = m; views = cars; for (const v of cars) scene.add(v.root); scene.add(smoke.pts, headlight, headlight.target);
-      const s = w.sun.shadow; s.camera.left = s.camera.bottom = -110; s.camera.right = s.camera.top = 110; s.camera.near = 1; s.camera.far = 700; s.bias = -.0004; s.normalBias = .25; s.camera.updateProjectionMatrix();
-      renderer.toneMappingExposure = w.night ? 1.15 : .82; bloom.strength = w.night ? .42 : .12; headlight.intensity = w.night ? 55 : 0; drawMap(c);
+      scene = next; rp.scene = scene; world = w; map = m; views = cars; for (const v of cars) scene.add(v.root); if (lite) for (const v of cars.slice(1)) v.root.traverse(o => { o.castShadow = false; }); // 폰: 상대 차는 바닥 그늘만 scene.add(smoke.pts, headlight, headlight.target);
+      const s = w.sun.shadow; s.camera.left = s.camera.bottom = -SH; s.camera.right = s.camera.top = SH; s.camera.near = 1; s.camera.far = 700; s.bias = -.0005; s.normalBias = .12; s.camera.updateProjectionMatrix();
+      renderer.toneMappingExposure = w.night ? 1.15 : 1.35; bloom.strength = w.night ? .42 : .12; headlight.intensity = w.night ? 55 : 0; drawMap(c);
     }
-    race = newRace(makeCourse(map)); lastPlace = ''; camPos.set(0, 0, 0); resize(); syncCars(0); follow(1); composer.render();
+    race = newRace(makeCourse(map)); before = race.cars.map(pose); lastPlace = ''; camYaw = NaN; resize(); syncCars(0); follow(1); renderer.setRenderTarget(composer?.renderTarget1 ?? null); await renderer.compileAsync(scene, camera); renderer.setRenderTarget(null); draw();
   } finally { busy = false; $('#fade').classList.add('off'); }
 }
 function begin() { mode = 'race'; acc = 0; lastCount = 9; $('#menu').hidden = $('#stop').hidden = $('#end').hidden = true; $('#hud').hidden = false; startAudio(); $('#pads').hidden = !touch; document.body.classList.toggle('touch-on', touch); }
@@ -49,7 +51,7 @@ const input = (): Input => { const k = (...a: string[]) => a.some(x => keys.has(
 addEventListener('keydown', e => { if (/Arrow|Space/.test(e.code) && mode === 'race') e.preventDefault(); if (e.repeat) return; keys.add(e.code); if (e.code === 'KeyR') rescue(); if (e.code === 'KeyC') view = (view + 1) % 3; if (e.code === 'Escape' || e.code === 'KeyP') pause(); });
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => { keys.clear(); for (const k in pad) pad[k] = false; if (mode === 'race' && !params.has('auto')) pause(); }); addEventListener('resize', resize); addEventListener('contextmenu', e => e.preventDefault());
 for (const b of document.querySelectorAll<HTMLElement>('#pads button')) { const set = (v: boolean) => { pad[b.dataset.k!] = v; b.classList.toggle('on', v); }; b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); set(true); }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => set(false)); }
-const rescue = () => { if (mode === 'race' && race.count <= 0 && !race.cars[0].finish) { place(race.c, race.cars[0], race.cars[0].p.s); camPos.set(0, 0, 0); } };
+const rescue = () => { if (mode === 'race' && race.count <= 0 && !race.cars[0].finish) { place(race.c, race.cars[0], race.cars[0].p.s); before = race.cars.map(pose); camYaw = NaN; } };
 function pause() { if (mode === 'race') { mode = 'pause'; $('#stop').hidden = false; $('#mute').textContent = muted ? '소리 켜기' : '소리 끄기'; } else if (mode === 'pause') begin(); }
 $('#pause').onclick = pause; $('#resume').onclick = pause; $('#cam').onclick = () => { view = (view + 1) % 3; }; $('#mute').onclick = () => { setMuted(!muted); $('#mute').textContent = muted ? '소리 켜기' : '소리 끄기'; };
 const again = async () => { await open(map.id); begin(); }; $('#retry').onclick = again; $('#again').onclick = again; for (const b of document.querySelectorAll<HTMLElement>('.quit')) b.onclick = menu;
@@ -60,23 +62,30 @@ let mapBase: HTMLCanvasElement, mapT = [1, 0, 0];
 function drawMap(c: Race['c']) { const xs = [...c.x], zs = [...c.z], x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), k = 264 / Math.max(x1 - x0, z1 - z0); mapT = [k, 150 - (x0 + x1) / 2 * k, 150 - (z0 + z1) / 2 * k]; mapBase = document.createElement('canvas'); mapBase.width = mapBase.height = 300; const g = mapBase.getContext('2d')!; g.lineJoin = 'round'; for (const [w, s] of [[15, '#0009'], [8, '#fff']] as [number, string][]) { g.lineWidth = w; g.strokeStyle = s; g.beginPath(); for (let i = 0; i < c.n; i++) g.lineTo(c.x[i] * k + mapT[1], c.z[i] * k + mapT[2]); if (c.loop) g.closePath(); g.stroke(); } }
 const dot = $<HTMLCanvasElement>('#map').getContext('2d')!;
 // 차와 카메라
-const camPos = new THREE.Vector3(), look = new THREE.Vector3(), tmp = new THREE.Vector3(), spin: number[] = []; let shake = 0, fov = 62;
+const look = new THREE.Vector3(), spin: number[] = [], SH = 100, lx = new THREE.Vector3(), ly = new THREE.Vector3(); let shake = 0, fov = 62, camYaw = NaN, before: Pose[] = [], now: Pose[] = [], nowS: number[] = [];
 function syncCars(dt: number) {
-  race.cars.forEach((car, i) => { const v = views[i], y = world!.ground(car.x, car.z), sx = Math.sin(car.yaw), cx = Math.cos(car.yaw), sp = speed(car), fw = car.vx * sx + car.vz * cx;
-    const f = world!.ground(car.x + sx * 1.6, car.z + cx * 1.6), b = world!.ground(car.x - sx * 1.6, car.z - cx * 1.6); v.root.position.set(car.x, y + .1, car.z); v.root.rotation.set(-Math.atan2(f - b, 3.2), car.yaw, 0);
-    v.body.rotation.z += (car.steer * Math.min(1, sp / 30) * .035 - v.body.rotation.z) * Math.min(1, dt * 8); v.body.rotation.x += ((car.boosting ? -.018 : 0) - v.body.rotation.x) * Math.min(1, dt * 6);
+  const t = mode === 'race' || mode === 'end' ? acc / DT : 1; // 계산은 1/60초마다 하고, 화면에는 그 사이를 이어 그린다
+  now = race.cars.map((c, i) => between(before[i], c, t)); nowS = now.map((p, i) => project(race.c, p.x, p.z, race.cars[i].p.i).s);
+  race.cars.forEach((car, i) => { const v = views[i], p = now[i], sx = Math.sin(p.yaw), cx = Math.cos(p.yaw), sp = speed(car), fw = car.vx * sx + car.vz * cx, along = Math.sign(car.p.tx * sx + car.p.tz * cx) || 1;
+    v.root.position.set(p.x, world!.road(nowS[i]) + .02, p.z); v.root.rotation.set(-Math.atan2(world!.road(nowS[i] + 3) - world!.road(nowS[i] - 3), 6) * along, p.yaw, 0);
+    v.body.rotation.z += (car.steer * Math.min(1, sp / 30) * .035 - v.body.rotation.z) * (1 - Math.exp(-dt * 8)); v.body.rotation.x += ((car.boosting ? -.018 : 0) - v.body.rotation.x) * (1 - Math.exp(-dt * 6));
     spin[i] = (spin[i] ?? 0) + fw * dt / .38; v.wheels.forEach((w, k) => { w.rotation.y = k < 2 ? -car.steer * .42 : 0; w.children[0].rotation.x = spin[i]; });
     const br = i ? drive(race.c, car, race.cars).brake : input().brake; v.brake.emissiveIntensity = br ? 7 : world!.night ? 1.8 : .5; });
 }
 function follow(dt: number) {
-  const car = race.cars[0], v = speed(car), vx = v > 4 ? car.vx / v : Math.sin(car.yaw), vz = v > 4 ? car.vz / v : Math.cos(car.yaw), mixv = v > 4 ? .45 : 0, dx = Math.sin(car.yaw) * (1 - mixv) + vx * mixv, dz = Math.cos(car.yaw) * (1 - mixv) + vz * mixv, l = Math.hypot(dx, dz) || 1, y = world!.ground(car.x, car.z), back = [6.2, 9, -.4][view], up = [2.05, 3.5, 1.12][view];
-  tmp.set(car.x - dx / l * back, 0, car.z - dz / l * back); tmp.y = Math.max(y, world!.ground(tmp.x, tmp.z)) + up;
-  if (view === 2 || camPos.lengthSq() === 0) camPos.copy(tmp); else { const k = 1 - Math.exp(-dt * 13); camPos.x += car.vx * dt * .9; camPos.z += car.vz * dt * .9; camPos.lerp(tmp, k); }
-  camera.position.copy(camPos); shake = Math.max(0, shake - dt * 2.5); if (shake) { camera.position.x += (Math.random() - .5) * shake * .4; camera.position.y += (Math.random() - .5) * shake * .3; }
-  look.set(car.x + dx / l * 9, y + [1.35, 1.2, 1.05][view], car.z + dz / l * 9); camera.lookAt(look);
-  const port = innerHeight > innerWidth ? 14 : 0; fov += ((58 + port + v * .22 + (car.boosting ? 9 : 0)) - fov) * Math.min(1, dt * 5); camera.fov = fov; camera.updateProjectionMatrix(); views[0].root.visible = view !== 2;
-  world!.sun.target.position.set(car.x + dx * 55, y, car.z + dz * 55); world!.sun.position.copy(world!.sun.target.position).addScaledVector(world!.sunDir, 330); const sky = world!.group.getObjectByName('sky')!; sky.position.set(camera.position.x, 0, camera.position.z);
-  headlight.position.set(car.x + Math.sin(car.yaw) * 2, y + .9, car.z + Math.cos(car.yaw) * 2); headlight.target.position.set(car.x + Math.sin(car.yaw) * 24, y, car.z + Math.cos(car.yaw) * 24);
+  const car = race.cars[0], p = now[0], s = nowS[0], v = speed(car), sx = Math.sin(p.yaw), cz = Math.cos(p.yaw), mixv = v > 4 ? .45 : 0, want = Math.atan2(sx * (1 - mixv) + car.vx / (v || 1) * mixv, cz * (1 - mixv) + car.vz / (v || 1) * mixv);
+  // 카메라는 차에서 늘 같은 거리에 두고 보는 방향만 부드럽게 따라 돈다
+  if (Number.isNaN(camYaw) || view === 2) camYaw = want; else camYaw += Math.atan2(Math.sin(want - camYaw), Math.cos(want - camYaw)) * (1 - Math.exp(-dt * 7));
+  const dx = Math.sin(camYaw), dz = Math.cos(camYaw), y = world!.road(s), back = [6.2, 9, -.4][view], up = [1.95, 3.5, 1.12][view]; camera.position.set(p.x - dx * back, world!.road(s - back) + up, p.z - dz * back);
+  shake = Math.max(0, shake - dt * 2.5); if (shake) { camera.position.x += (Math.random() - .5) * shake * .3; camera.position.y += (Math.random() - .5) * shake * .2; }
+  look.set(p.x + dx * 9, y + [1.45, 1.2, 1.05][view], p.z + dz * 9); camera.lookAt(look);
+  const port = innerHeight > innerWidth ? 14 : 0; fov += ((56 + port + v * .22 + (car.boosting ? 9 : 0)) - fov) * (1 - Math.exp(-dt * 5)); camera.fov = fov; camera.updateProjectionMatrix(); views[0].root.visible = view !== 2; aim(p.x + dx * 62, y, p.z + dz * 62);
+  headlight.position.set(p.x + sx * 2, y + .9, p.z + cz * 2); headlight.target.position.set(p.x + sx * 24, y, p.z + cz * 24);
+}
+/** 해 그림자 자리. 그림자 그림의 한 점 크기로 맞춰 움직여야 달릴 때 가장자리가 떨지 않는다 */
+function aim(x: number, y: number, z: number) {
+  const sun = world!.sun, d = world!.sunDir, t = sun.target.position.set(x, y, z), k = 2 * SH / sun.shadow.mapSize.x; lx.set(0, 1, 0).cross(d).normalize(); ly.copy(d).cross(lx); const a = t.dot(lx), b = t.dot(ly); t.addScaledVector(lx, Math.round(a / k) * k - a).addScaledVector(ly, Math.round(b / k) * k - b); sun.position.copy(t).addScaledVector(d, 330);
+  world!.group.getObjectByName('sky')!.position.set(camera.position.x, 0, camera.position.z);
 }
 let lastCount = 9, lastPlace = '', placeT = 0, lastLap = 1, stuckT = 0;
 function hud(dt: number) {
@@ -95,16 +104,16 @@ function finish() {
   $('#end ol').replaceChildren(...order(race).map((c, i) => { const li = document.createElement('li'); if (c === me) li.className = 'me'; for (const t of [String(i + 1), c.name, c.finish ? clock(c.finish) : '달리는 중']) { const s = document.createElement('span'); s.textContent = t; li.append(s); } return li; })); $('#hud').hidden = true; $('#end').hidden = false;
 }
 let last = performance.now(), acc = 0, T = 0, endT = 0, frames = 0, slow = 0; const auto = +(params.get('auto') ?? 0); // 시험용: 스스로 운전, 숫자는 빠르기
-function frame(now: number) {
-  requestAnimationFrame(frame); const raw = now - last; last = now; if (!world || busy) return; const dt = Math.min(.05, raw / 1000); T += dt; world.tick(T);
+function frame(at: number) {
+  requestAnimationFrame(frame); const raw = at - last; last = at; if (!world || busy) return; const dt = Math.min(.05, raw / 1000); T += dt; world.tick(T);
   if (mode === 'race' || mode === 'end') {
-    acc += dt * (auto || 1); const me = race.cars[0]; while (acc >= DT) { acc -= DT; const hit = stepRace(race, auto ? drive(race.c, me, race.cars) : input()), h = Math.max(hit, me.hit); if (h > 3) { if (shake < .2) sfx.hit(h); shake = Math.min(1, h * .08); } }
-    const sl = Math.min(1, Math.max(0, Math.abs(me.slip) * 3.4 - .3)); if (sl > .15 && Math.random() < .7) for (const sd of [-.9, .9]) smoke.add(me.x - Math.sin(me.yaw) * 1.4 + Math.cos(me.yaw) * sd, world.ground(me.x, me.z) + .35, me.z - Math.cos(me.yaw) * 1.4 - Math.sin(me.yaw) * sd);
+    acc += dt * (auto || 1); const me = race.cars[0]; while (acc >= DT) { acc -= DT; before = race.cars.map(pose); const hit = stepRace(race, auto ? drive(race.c, me, race.cars) : input()), h = Math.max(hit, me.hit); if (h > 3) { if (shake < .2) sfx.hit(h); shake = Math.min(1, h * .08); } }
+    const sl = Math.min(1, Math.max(0, Math.abs(me.slip) * 3.4 - .3)); if (sl > .15 && Math.random() < .7) for (const sd of [-.9, .9]) smoke.add(me.x - Math.sin(me.yaw) * 1.4 + Math.cos(me.yaw) * sd, world.road(me.p.s) + .35, me.z - Math.cos(me.yaw) * 1.4 - Math.sin(me.yaw) * sd);
     syncCars(dt); follow(dt); hud(dt); smoke.tick(dt); engine(speed(me), race.count > 0 ? 0 : input().gas, sl, me.boosting, true);
     if (me.finish && mode === 'race') { endT += dt; if (endT > 2.2) finish(); } else endT = 0;
-  } else { engine(0, 0, 0, false, false); if (mode === 'menu') { const a = T * .12, c = race.cars[0], y = world.ground(c.x, c.z), w = innerWidth > innerHeight; camera.position.set(c.x + Math.sin(a) * 7.5, y + 1.7, c.z + Math.cos(a) * 7.5); camera.fov = w ? 52 : 70; camera.updateProjectionMatrix(); camera.lookAt(c.x, y + 2.2, c.z); views[0].root.visible = true; } }
-  composer.render();
-  if (autoQ && !document.hidden && raw < 400 && mode === 'race' && quality < 2) { frames++; if (raw > 24) slow++; if (frames >= 120) { if (slow > 70) { quality++; localStorage.setItem('hangang-race-q', String(quality)); resize(); } frames = slow = 0; } }
+  } else { engine(0, 0, 0, false, false); if (mode === 'menu') { const a = T * .12, c = race.cars[0], y = world.road(c.p.s), w = innerWidth > innerHeight; camera.position.set(c.x + Math.sin(a) * 7.5, y + 1.7, c.z + Math.cos(a) * 7.5); camera.fov = w ? 52 : 70; camera.updateProjectionMatrix(); camera.lookAt(c.x, y + 2.2, c.z); views[0].root.visible = true; } }
+  draw();
+  if (autoQ && !document.hidden && raw < 400 && mode === 'race') { frames++; if (raw > 21) slow++; if (frames >= 90) { if (slow > 40) { if (res > .7) res *= .85; else if (quality < 2) { quality++; res = 1; localStorage.setItem(QK, String(quality)); } resize(); } frames = slow = 0; } }
 }
 menu(); const first = params.get('map') === 'yeouido' ? 'yeouido' : 'gimpo'; await open(first); if (auto) begin(); requestAnimationFrame(frame);
-if (import.meta.env.DEV) Object.assign(window, { __g: { THREE, camera, renderer, get race(): Race { return race; }, get world() { return world; }, get scene() { return scene; }, get mode() { return mode; }, get quality() { return quality; }, open, begin, composer, freeze(on: boolean) { world!.group.userData.f = on; }, put(s: number, d = 0) { const c: Car = race.cars[0]; race.count = 0; place(race.c, c, s, d); c.dist = s - race.c.start; camPos.set(0, 0, 0); syncCars(0); follow(1); } } });
+if (import.meta.env.DEV) Object.assign(window, { __g: { THREE, camera, renderer, get race(): Race { return race; }, get world() { return world; }, get scene() { return scene; }, get mode() { return mode; }, get quality() { return quality; }, open, begin, draw, aim, put(s: number, d = 0) { const c: Car = race.cars[0]; race.count = 0; place(race.c, c, s, d); c.dist = s - race.c.start; before = race.cars.map(pose); camYaw = NaN; syncCars(0); follow(1); } } });

@@ -89,6 +89,10 @@ for (const [id, M] of Object.entries(MAPS)) {
     for (let k = 0; k < 4; k++) pass(v => v.reduce((a, b) => a + b, 0) / v.length, 2);
   }
   for (const r of big) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (inPoly(bb[0] + i * G, bb[1] + j * G, r) && !isle.some(q => inPoly(bb[0] + i * G, bb[1] + j * G, q))) H[j * nx + i] = -5;
+  // 길 높이: 매끈하게 다듬고, 길 둘레 땅은 길보다 조금 낮게 맞춘다
+  const hAt = (x, z) => { const fx = Math.min(nx - 1.001, Math.max(0, (x - bb[0]) / G)), fz = Math.min(nz - 1.001, Math.max(0, (z - bb[1]) / G)), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j; return (H[j * nx + i] * (1 - u) + H[j * nx + i + 1] * u) * (1 - v) + (H[(j + 1) * nx + i] * (1 - u) + H[(j + 1) * nx + i + 1] * u) * v; };
+  const rh0 = rp.map(p => Math.max(hAt(...p), id === 'yeouido' ? 0 : -9)), rn = rp.length, rh = rh0.map((_, i) => { let a = 0, w = 0; for (let k = -48; k <= 48; k++) { const j = M.loop ? (i + k + rn) % rn : Math.min(rn - 1, Math.max(0, i + k)), g = Math.exp(-k * k / 2 / 256); a += rh0[j] * g; w += g; } return a / w; });
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { const x = bb[0] + i * G, z = bb[1] + j * G; let b = 1e9, at = 0; for (let k = 0; k < rn; k++) { const d = (rp[k][0] - x) ** 2 + (rp[k][1] - z) ** 2; if (d < b) { b = d; at = k; } } const d = Math.sqrt(b), t = Math.min(1, Math.max(0, (90 - d) / 58)); if (H[j * nx + i] > -4.9 && t > 0) { const s = t * t * (3 - 2 * t); H[j * nx + i] = H[j * nx + i] * (1 - s) + (rh[at] - .1) * s; } }
   // 4) 도로
   const W = { trunk: 11, primary: 13, secondary: 11, tertiary: 9, residential: 7, unclassified: 7, living_street: 6, service: 4.5 };
   const oR = [], cross = [], parks = [], woods = [];
@@ -111,7 +115,7 @@ for (const [id, M] of Object.entries(MAPS)) {
     g = g.filter((p, i) => hyp(p, g[(i + 1) % g.length]) > .25); if (g.length < 3) continue;
     const A = Math.abs(area(g)), c = [g.reduce((a, p) => a + p[0], 0) / g.length, g.reduce((a, p) => a + p[1], 0) / g.length]; if (!inB(c) || A < 12) continue;
     const d = Math.min(...g.map(p => distR(...p))); if (d < M.width / 2 + 1.2 || t.building === 'roof') { drop++; if (t.name || t.height) console.log(id, '코스와 겹쳐 뺌', t.name, t.building, d | 0); continue; }
-    let s = STY(t), h = t.name === '국회의사당' ? 42 : parseFloat(t.height), base = parseFloat(t.min_height) || 0; const lv = +t['building:levels'];
+    let s = STY(t), h = t.name === '국회의사당' ? 42 : /^자이 에/.test(t.name ?? '') ? 5.5 : parseFloat(t.height), base = parseFloat(t.min_height) || 0; const lv = +t['building:levels'];
     if (s < 0) s = A > 900 ? 2 : A > 160 ? 2 : 3;
     if (t['building:part']) s = 1;
     if (!h) { if (lv) h = lv * (s === 0 ? 2.9 : 3.8) + 1; else { est++; const u = Math.abs(Math.sin(c[0] * 12.9 + c[1] * 78.2)) % 1; h = [45, 24, A > 3000 ? 18 : 14 + u * 14, 7 + u * 5, 13, 8][s]; } }
@@ -126,7 +130,7 @@ for (const [id, M] of Object.entries(MAPS)) {
   for (const r of oR) for (let i = 2; i < r[2].length; i += 2) { const n = Math.ceil(Math.hypot(r[2][i] - r[2][i - 2], r[2][i + 1] - r[2][i - 1]) / G); for (let k = 0; k <= n; k++) mark(r[2][i - 2] + (r[2][i] - r[2][i - 2]) * k / n, r[2][i - 1] + (r[2][i + 1] - r[2][i - 1]) * k / n, 1); }
   let cover = ''; for (let i = 0; i < nx * nz; i++) cover += near2[i] ? 0 : id === 'gimpo' && H[i] > 17 ? 2 : 1;
   const node = f => roads.filter(e => e.type === 'node' && f(e.tags ?? {})).map(e => [P(e), e.tags]).filter(([p]) => distR(...p) < 400);
-  const out = { id, name: M.name, loop: M.loop, width: M.width, route: rp.flat().map(v => Math.round(v * 100) / 100), names, grid: { x: r1(bb[0]), z: r1(bb[1]), s: G, nx, nz, cover, h: Array.from(H, v => Math.round(v * 10)) }, roads: oR, cross, parks, water: small.map(r => r.flat().map(r1)), buildings: B,
+  const out = { id, name: M.name, loop: M.loop, width: M.width, route: rp.flat().map(v => Math.round(v * 100) / 100), rh: rh.map(v => Math.round(v * 1e4) / 1e4), names, grid: { x: r1(bb[0]), z: r1(bb[1]), s: G, nx, nz, cover, h: Array.from(H, v => Math.round(v * 100)) }, roads: oR, cross, parks, water: small.map(r => r.flat().map(r1)), buildings: B,
     entrances: node(t => t.railway === 'subway_entrance').map(([p, t]) => [...p.map(r1), t.ref ?? '']), signals: node(t => t.highway === 'traffic_signals').map(([p]) => p.map(r1)) };
   const js = JSON.stringify(out); fs.writeFileSync(`src/public/maps/${id}.json`, js);
   console.log(id, '코스', rp.length * 4 + 'm', '건물', B.length, '높이 추정', est, '뺌', drop, '도로', oR.length, '횡단보도', cross.length, '물', big.length, small.length, '출입구', out.entrances.length, '신호', out.signals.length, (js.length / 1024 | 0) + 'KB');
